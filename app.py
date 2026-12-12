@@ -86,7 +86,7 @@ with st.sidebar:
     align=st.checkbox("Require PDH and ORB High (or PDL and ORB Low) to align",True)
     refresh=st.selectbox("Auto-refresh",["Off","30 seconds","1 minute","2 minutes"],2)
     batch=st.select_slider("Batch size",options=[25,50,75,100],value=50)
-st_autorefresh(interval={"Off":0,"30 seconds":30000,"1 minute":60000,"2 minutes":120000}[refresh],key="scanner_refresh")
+if refresh != "Off":\n    st_autorefresh(interval={"30 seconds":30000,"1 minute":60000,"2 minutes":120000}[refresh],key="scanner_refresh")
 a,b,c=st.columns(3); a.metric("Opening range","09:15–09:30 IST"); b.metric("Interval","1 minute"); c.metric("Universe","NIFTY 500 EQ")
 if st.button("🔄 Scan now",type="primary",use_container_width=True):
     st.cache_data.clear()
