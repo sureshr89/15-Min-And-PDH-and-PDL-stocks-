@@ -43,7 +43,7 @@ def download(tickers, period, interval):
     return yf.download(tickers=tickers, period=period, interval=interval,
         group_by="ticker", auto_adjust=False, progress=False, threads=True, timeout=30)
 
-def evaluate(symbol, intraday_raw, daily_raw, threshold, breakout, align):
+def evaluate(symbol, intraday_raw, daily_raw):
     ticker = symbol + ".NS"
     intra, daily = one_ticker(intraday_raw, ticker), one_ticker(daily_raw, ticker)
     if intra.empty or daily.empty: return [], "No Yahoo data"
@@ -62,28 +62,19 @@ def evaluate(symbol, intraday_raw, daily_raw, threshold, breakout, align):
     if min(pdh,pdl,oh,ol,ltp) <= 0: return [], "Invalid prices"
     bp, bo, br = abs(ltp-pdh)/ltp*100, abs(ltp-oh)/ltp*100, abs(pdh-oh)/ltp*100
     sp, so, sr = abs(ltp-pdl)/ltp*100, abs(ltp-ol)/ltp*100, abs(pdl-ol)/ltp*100
-    if breakout:
-        bull = ltp >= pdh and ltp >= oh and max(bp,bo) <= threshold
-        bear = ltp <= pdl and ltp <= ol and max(sp,so) <= threshold
-        bull_name, bear_name = "Breakout above PDH + ORB High", "Breakdown below PDL + ORB Low"
-    else:
-        bull = max(bp,bo) <= threshold
-        bear = max(sp,so) <= threshold
-        bull_name, bear_name = "Near PDH + ORB High", "Near PDL + ORB Low"
-    if align:
-        bull, bear = bull and br <= threshold, bear and sr <= threshold
     common = {"Symbol":symbol,"LTP":ltp,"PDH":pdh,"ORB High":oh,"PDL":pdl,"ORB Low":ol,
               "Last candle IST":day.index[-1].strftime("%H:%M")}
-    hits=[]
-    if bull: hits.append({**common,"Setup":bull_name,"LTP-PDH %":bp,"LTP-ORB %":bo,"Level gap %":br,"Score %":max(bp,bo,br if align else 0)})
-    if bear: hits.append({**common,"Setup":bear_name,"LTP-PDL %":sp,"LTP-ORB %":so,"Level gap %":sr,"Score %":max(sp,so,sr if align else 0)})
-    return hits, None
+    # No distance cut-off: rank every valid stock by its worst distance
+    # across LTP-to-level and level-to-level comparisons.
+    bullish = {**common,"LTP-PDH %":bp,"LTP-ORB High %":bo,"PDH-ORB High %":br,
+               "Closeness Score %":max(bp,bo,br)}
+    bearish = {**common,"LTP-PDL %":sp,"LTP-ORB Low %":so,"PDL-ORB Low %":sr,
+               "Closeness Score %":max(sp,so,sr)}
+    return [{"Direction":"Bullish",**bullish},{"Direction":"Bearish",**bearish}], None
 
 with st.sidebar:
     st.header("Scanner settings")
-    threshold=st.number_input("Maximum distance (%)",0.05,2.0,0.25,0.05)
-    signal=st.radio("Signal type",["Near both levels","Breakout candidates"])
-    align=st.checkbox("Require PDH and ORB High (or PDL and ORB Low) to align",True)
+    top_n=st.selectbox("Stocks to show per side",[10,20,30,50],1)
     refresh=st.selectbox("Auto-refresh",["Off","30 seconds","1 minute","2 minutes"],2)
     batch=st.select_slider("Batch size",options=[25,50,75,100],value=50)
 if refresh != "Off":
@@ -102,7 +93,7 @@ try:
             intraday=download(tickers,"1d","1m")
             daily=download(tickers,"10d","1d")
             for s in chunk:
-                found,reason=evaluate(s,intraday,daily,threshold,signal=="Breakout candidates",align)
+                found,reason=evaluate(s,intraday,daily)
                 hits.extend(found)
                 if reason: skipped[reason]=skipped.get(reason,0)+1
         except Exception:
@@ -110,16 +101,17 @@ try:
         bar.progress(min((start+len(chunk))/len(symbols),1.0))
     bar.empty()
     if hits:
-        result=pd.DataFrame(hits).sort_values(["Score %","Symbol"])
-        bull=result[result.Setup.str.contains("PDH|above",case=False)].copy()
-        bear=result[result.Setup.str.contains("PDL|below",case=False)].copy()
-        st.success(f"{len(result)} setup matches found.")
-        t1,t2,t3=st.tabs([f"🟢 Bullish ({len(bull)})",f"🔴 Bearish ({len(bear)})",f"All ({len(result)})"])
+        result=pd.DataFrame(hits)
+        bull=result[result["Direction"]=="Bullish"].nsmallest(top_n,"Closeness Score %").reset_index(drop=True)
+        bear=result[result["Direction"]=="Bearish"].nsmallest(top_n,"Closeness Score %").reset_index(drop=True)
+        st.success(f"Showing the {len(bull)} closest bullish and {len(bear)} closest bearish stocks.")
+        st.caption("Lower Closeness Score % means the LTP and both reference levels are closer together. No percentage-distance filter is applied.")
+        t1,t2=st.tabs([f"🟢 Bullish Top {top_n}",f"🔴 Bearish Top {top_n}"])
         with t1: st.dataframe(bull,use_container_width=True,hide_index=True)
         with t2: st.dataframe(bear,use_container_width=True,hide_index=True)
-        with t3: st.dataframe(result,use_container_width=True,hide_index=True)
-        st.download_button("Download CSV",result.to_csv(index=False).encode(), "nifty500_orb_scan.csv","text/csv")
-    else: st.info("No matches found. Try increasing the distance threshold or changing signal type.")
+        top_result=pd.concat([bull,bear],ignore_index=True)
+        st.download_button("Download Top 20 CSV",top_result.to_csv(index=False).encode(), "nifty500_top_closest_bullish_bearish.csv","text/csv")
+    else: st.info("No valid stocks could be ranked yet. The ORB requires at least 10 opening-range candles and valid Yahoo Finance data.")
     if skipped:
         with st.expander("Data coverage / skipped symbols"):
             st.dataframe(pd.DataFrame([{"Reason":k,"Symbols":v} for k,v in skipped.items()]),hide_index=True)
