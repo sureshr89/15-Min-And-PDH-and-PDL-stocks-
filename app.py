@@ -110,7 +110,7 @@ try:
         with t1: st.dataframe(bull,use_container_width=True,hide_index=True)
         with t2: st.dataframe(bear,use_container_width=True,hide_index=True)
         top_result=pd.concat([bull,bear],ignore_index=True)
-        st.download_button("Download Top 20 CSV",top_result.to_csv(index=False).encode(), "nifty500_top_closest_bullish_bearish.csv","text/csv")
+        st.download_button("Download ranked CSV",top_result.to_csv(index=False).encode(), "nifty500_top_closest_bullish_bearish.csv","text/csv")
     else: st.info("No valid stocks could be ranked yet. The ORB requires at least 10 opening-range candles and valid Yahoo Finance data.")
     if skipped:
         with st.expander("Data coverage / skipped symbols"):
